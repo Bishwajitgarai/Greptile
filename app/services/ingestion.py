@@ -5,13 +5,15 @@ import json
 import redis
 import hashlib
 import time
+import ast
+import re
 from celery.exceptions import Retry
 from git import Repo
 
 # Langchain
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_core.documents import Document as LangchainDocument
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter, Language
 
 from app.core.celery_app import celery_app
 from app.core.config import settings
@@ -66,36 +68,104 @@ def process_repo_task(self, job_id: str, repo_url: str, branch: str):
             os.makedirs(storage_dir, exist_ok=True)
             Repo.clone_from(repo_url, storage_dir, branch=branch)
         
-        update_job_progress(db, job, "Reading code files...", 10)
+        update_job_progress(db, job, "Parsing AST graphs from codebase...", 10)
         
-        documents = []
+        docs_to_embed = []
+        
         for root, dirs, files in os.walk(storage_dir):
             if '.git' in root or '__pycache__' in root:
                 continue
             for file in files:
-                if file.endswith(('.py', '.md', '.txt', '.js', '.html', '.css', '.json', '.yml', '.cpp', '.c', '.h', '.go', '.rs', '.java')):
-                    file_path = os.path.join(root, file)
-                    try:
-                        with open(file_path, 'r', encoding='utf-8') as f:
-                            content = f.read()
+                file_path = os.path.join(root, file)
+                relative_path = os.path.relpath(file_path, storage_dir)
+                
+                try:
+                    with open(file_path, 'r', encoding='utf-8') as f:
+                        source_code = f.read()
                         
-                        relative_path = os.path.relpath(file_path, storage_dir)
-                        documents.append(LangchainDocument(
-                            page_content=content,
-                            metadata={"source": relative_path, "repo": repo_url, "branch": branch}
-                        ))
-                    except Exception:
-                        pass
+                    if file.endswith('.py'):
+                        # Python Native Native AST isolation
+                        tree = ast.parse(source_code)
+                        for node in ast.walk(tree):
+                            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                                segment = ast.get_source_segment(source_code, node)
+                                if segment:
+                                    node_t = "class" if isinstance(node, ast.ClassDef) else "function"
+                                    docs_to_embed.append({
+                                        "content": segment,
+                                        "node_type": node_t,
+                                        "node_name": node.name,
+                                        "source": relative_path
+                                    })
+                    elif file.endswith(('.md', '.txt', '.js', '.jsx', '.ts', '.tsx', '.html', '.css', '.json', '.yml', '.cpp', '.c', '.h', '.go', '.rs', '.java')):
+                        # Language-Agnostic structural fallback chunking
+                        ext = os.path.splitext(file)[1]
                         
-        update_job_progress(db, job, f"Found {len(documents)} code files. Splitting into text chunks...", 20)
+                        EXTENSION_MAP = {
+                            '.js': Language.JS, '.jsx': Language.JS,
+                            '.ts': Language.TS, '.tsx': Language.TS,
+                            '.go': Language.GO, '.rs': Language.RUST,
+                            '.cpp': Language.CPP, '.c': Language.CPP, '.h': Language.CPP,
+                            '.java': Language.JAVA, '.html': Language.HTML
+                        }
+                        
+                        if ext in EXTENSION_MAP:
+                            text_splitter = RecursiveCharacterTextSplitter.from_language(
+                                language=EXTENSION_MAP[ext], chunk_size=1500, chunk_overlap=200
+                            )
+                        else:
+                            text_splitter = RecursiveCharacterTextSplitter(chunk_size=1500, chunk_overlap=200)
+                            
+                        chunks = text_splitter.split_text(source_code)
+                        for i, chunk in enumerate(chunks):
+                            docs_to_embed.append({
+                                "content": chunk,
+                                "node_type": "structural_chunk",
+                                "node_name": f"{file}_segment_{i}",
+                                "source": relative_path
+                            })
+                except Exception:
+                    pass
+                        
+        total_nodes = len(docs_to_embed)
+        update_job_progress(db, job, f"Extracted {total_nodes} AST nodes. Generating AI docstrings...", 20)
         
-        text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
-        chunks = text_splitter.split_documents(documents)
-        total_chunks = len(chunks)
+        llm = ChatGoogleGenerativeAI(model=settings.CHAT_MODEL, google_api_key=settings.GEMINI_API_KEY, temperature=0.2)
+        batch_size_llm = 5
         
-        update_job_progress(db, job, f"Created {total_chunks} chunk segments. Starting Vector ML processing...", 30)
+        for i in range(0, total_nodes, batch_size_llm):
+            batch = docs_to_embed[i:i+batch_size_llm]
+            
+            prompt = "Return exactly one sentence summarizing each of the following code snippets. Format your response exactly as: 1. summary...\n2. summary...\n\n"
+            for idx, item in enumerate(batch):
+                prompt += f"Snippet {idx+1} ({item['node_type']} {item['node_name']}):\n```python\n{item['content'][:800]}\n```\n\n"
+                
+            retry_count = 0
+            while retry_count < 3:
+                try:
+                    res = llm.invoke(prompt)
+                    lines = [line.strip() for line in res.content.split('\n') if re.match(r'^\d+\.', line.strip())]
+                    if len(lines) == len(batch):
+                        for j, line in enumerate(lines):
+                            batch[j]["ai_summary"] = re.sub(r'^\d+\.\s*', '', line)
+                        break
+                    else:
+                        raise ValueError("Mismatch length")
+                except Exception as e:
+                    if "429" in str(e) or "quota" in str(e).lower():
+                        time.sleep(20)
+                        retry_count += 1
+                    else:
+                        for b in batch: b["ai_summary"] = f"{b['node_type']} {b['node_name']}"
+                        break
+            else:
+                 for b in batch: b["ai_summary"] = f"{b['node_type']} {b['node_name']}"
+                 
+            update_job_progress(db, job, f"Generated docstrings for {min(i+batch_size_llm, total_nodes)}/{total_nodes} nodes...", 20 + int((i/total_nodes)*20))
         
-        # Deployed dynamic upgrade to text-embedding-004 due to embedding-001 deprecation cycle 
+        update_job_progress(db, job, f"Baking {total_nodes} semantic graphs into Vectors...", 40)
+        
+        # Deployed standard Gemini embedding tier natively.
         embeddings_model = GoogleGenerativeAIEmbeddings(
             google_api_key=settings.GEMINI_API_KEY,
             model=settings.EMBEDDING_MODEL,
@@ -104,14 +174,15 @@ def process_repo_task(self, job_id: str, repo_url: str, branch: str):
         
         batch_size = 20
         total_embedded = 0
+        total_chunks = total_nodes
         
         for i in range(0, total_chunks, batch_size):
-            batch = chunks[i:i+batch_size]
-            valid_batch = [c for c in batch if c.page_content.strip()]
+            valid_batch = docs_to_embed[i:i+batch_size]
             if not valid_batch:
                 continue
                 
-            texts_to_embed = [c.page_content for c in valid_batch]
+            # Embed the generated AI summary and signature specifically! (The Greptile advantage)
+            texts_to_embed = [f"Name: {c['node_name']}\nType: {c['node_type']}\nSummary: {c.get('ai_summary', '')}" for c in valid_batch]
             
             retry_count = 0
             while retry_count < 5:

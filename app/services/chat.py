@@ -34,7 +34,9 @@ def chat_with_codebase(query: str, selected_repos: List[RepoSelection], db: Sess
     
     context_texts = []
     for doc in results:
-        context_texts.append(f"Repo: {doc.repo_url} | Branch: {doc.branch} | File: {doc.file_path}\n{doc.content}")
+        node_display = f" | {doc.node_type.upper()} {doc.node_name}" if doc.node_name else ""
+        summary_display = f"AI Summary: {doc.ai_summary}\n" if doc.ai_summary else ""
+        context_texts.append(f"File: {doc.file_path}{node_display}\n{summary_display}Code:\n{doc.content}")
         
     context = "\n\n---\n\n".join(context_texts)
     

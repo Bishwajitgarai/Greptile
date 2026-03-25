@@ -10,6 +10,9 @@ class DocumentChunk(Base):
     repo_url = Column(String, index=True)
     branch = Column(String, index=True, default="main")
     file_path = Column(String, index=True)
+    node_type = Column(String, index=True, default="file")
+    node_name = Column(String, index=True, nullable=True)
+    ai_summary = Column(Text, nullable=True)
     content = Column(Text)
     is_deleted = Column(Boolean, default=False, server_default="false", nullable=False, index=True)
     # Configurable dimensionality globally mapped to vector model outputs natively
