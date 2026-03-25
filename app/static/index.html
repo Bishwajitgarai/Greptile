@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Greptile Engine Interface</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="neon-logo"></div>
+                <h2>Greptile API</h2>
+            </div>
+            
+            <nav class="sidebar-nav">
+                <button class="nav-tab active" id="tab-chat">💬 Ask Nexus</button>
+                <button class="nav-tab" id="tab-workspaces">🗄️ Manage Codebases</button>
+            </nav>
+
+            <div class="active-repos" id="active-repos">
+                <div class="repo-header-flex">
+                    <h3>Active Context</h3>
+                </div>
+                <p style="font-size:0.75rem; color: #888; margin-bottom: 20px; line-height: 1.4;">Select which indexed repositories to include in your prompt context.</p>
+                <div class="repo-list" id="repo-list">
+                    <p class="empty-repos">No workspaces activated.</p>
+                </div>
+            </div>
+        </aside>
+        
+        <!-- MAIN AREA -->
+        <main class="main-content">
+            
+            <!-- CHAT PAGE TAB -->
+            <div id="chat-page" class="page-view active">
+                <div class="chat-header">
+                    <div class="header-info">
+                        <h1>Nexus Terminal</h1>
+                        <span class="neon-badge">Gemini 3.1</span>
+                    </div>
+                </div>
+                
+                <div class="messages-container" id="chat-messages">
+                    <div class="message system">
+                        <div class="avatar neon-avatar">G</div>
+                        <div class="message-content">
+                            <p>Nexus terminal initialized. Ingest new codebases via the <strong>Manage Codebases</strong> tab, select your target repositories locally on the left, and query the matrix below.</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="input-area">
+                    <form id="chat-form">
+                        <input type="text" id="chat-input" placeholder="Query selected codebase workspaces..." autocomplete="off">
+                        <button type="submit" class="btn neon-icon-btn">
+                            <svg class="send-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+                            <div class="loader hidden" id="chat-loader"></div>
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- WORKSPACES PAGE TAB -->
+            <div id="workspaces-page" class="page-view hidden">
+                <div class="chat-header">
+                    <div class="header-info">
+                        <h1>Manage Codebases</h1>
+                    </div>
+                </div>
+                
+                <div class="page-container">
+                    <div class="onboard-section">
+                        <h3>Ingest New Codebase</h3>
+                        <form id="ws-onboard-form">
+                            <div class="input-group">
+                                <input type="url" id="repo-url" placeholder="Repository URL (e.g. https://github.com/psf/requests.git)" required>
+                            </div>
+                            <div class="input-group">
+                                <select id="repo-branch" disabled required>
+                                    <option value="">Paste complete URL above to fetch remote branches...</option>
+                                </select>
+                            </div>
+                            <button type="submit" class="btn neon-btn" id="onboard-btn" disabled>
+                                <span>Initiate Sync</span>
+                            </button>
+                        </form>
+                        
+                        <div class="ws-progress-container hidden" id="progress-container">
+                            <div class="progress-bar">
+                                <div class="progress-fill" id="progress-fill"></div>
+                            </div>
+                            <div class="progress-text" id="progress-text">Initializing synchronization protocol...</div>
+                        </div>
+                    </div>
+                    
+                    <div class="workspaces-table-section">
+                        <h3>Locally Indexed Workspaces</h3>
+                        <table class="workspace-table">
+                            <thead>
+                                <tr>
+                                    <th>Repository</th>
+                                    <th>Branch</th>
+                                    <th>Status</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="workspace-table-body">
+                                <!-- Computed via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <script src="/static/script.js"></script>
+</body>
+</html>
